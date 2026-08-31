@@ -1,16 +1,23 @@
 # Any File Opener
 
-一个极简 Android 应用：
+一个面向 Android“未知后缀文件”的轻量查看器，尤其适合从微信等应用接收到的 `.cif`、`.gjf` 等纯文本文件。
 
-- 在系统“打开方式 / Open with”列表中尽可能匹配任意文件。
-- 接收到文件后判断是否为文本：
-  - 文本文件：直接在应用中用文本浏览器显示。
-  - 非文本文件：复制到用户可访问的 `Downloads/AnyFileOpener/` 目录，并显示保存位置。
-- GitHub Actions 自动构建 debug APK，本地不需要安装 Android Studio、Gradle 或 Android SDK。
+## 现在可以做什么
 
-## 重要说明
+- 尽可能出现在系统“打开方式 / Open with”列表中，直接接收微信、文件管理器等应用提供的 `content://` 文件 URI。
+- 对已知文本扩展名、文本 MIME 和未知扩展名进行文本嗅探；`.cif`、`.gjf` 等科学文本格式已明确识别。
+- 文本查看器支持：
+  - 行号（默认开启，可关闭）。
+  - 自动换行开关；关闭后可横向滚动查看超长行。
+  - 一键“复制全文”。
+  - “导出 TXT…”：调用 Android 系统文件保存器，可自行选择手机可见目录和文件名，输出 UTF-8 文本。
+  - 文件编码与行数提示。
+  - MIME、来源 URI 等内部信息不再直接占据主界面，只在“文件信息”中按需查看。
+- 对判断为非文本的文件，仍会复制到用户可访问的 `Downloads/AnyFileOpener/` 目录。
 
-Android 的“打开方式”匹配机制不是按“所有后缀”直接绑定，而是按 Intent 的 action、scheme、MIME type 等信息匹配。本项目在 `AndroidManifest.xml` 中使用：
+## Android 文件打开机制说明
+
+Android 的“打开方式”不是按所有文件后缀直接绑定，而主要按 Intent action、URI scheme 和 MIME type 匹配。本项目使用宽泛的：
 
 ```xml
 <data android:mimeType="*/*" />
@@ -18,73 +25,44 @@ Android 的“打开方式”匹配机制不是按“所有后缀”直接绑定
 <data android:scheme="file" />
 ```
 
-这是普通 Android 应用能做的最宽泛匹配。多数文件管理器通过 `ACTION_VIEW + */*` 或具体 MIME 打开文件时，本应用会出现在候选列表里。但如果某个文件管理器不发送标准 `ACTION_VIEW` intent，或者不暴露 MIME/URI，则系统可能不会展示本应用。
+因此，只要来源应用愿意通过标准 `ACTION_VIEW` / `ACTION_SEND` 暴露 URI，本应用就可以尝试读取文件内容。若某个应用完全不向系统暴露文件 URI，则普通第三方应用无法绕过其沙箱直接读取。
 
-## 项目结构
+## 文本判断与编码
 
-```text
-AnyFileOpener/
-├── .github/workflows/build-apk.yml
-├── app/
-│   ├── build.gradle
-│   └── src/main/
-│       ├── AndroidManifest.xml
-│       ├── java/com/example/anyfileopener/MainActivity.java
-│       └── res/values/
-│           ├── strings.xml
-│           └── styles.xml
-├── build.gradle
-├── settings.gradle
-├── gradle.properties
-└── README.md
-```
+判断顺序：
 
-## 如何用 GitHub Actions 构建 APK
+1. 文件名 / 后缀是否为常见文本格式（包括 `cif`、`gjf`）。
+2. MIME 是否属于文本类型。
+3. 对未知文件读取前 8 KB，按控制字符比例做二进制嗅探；UTF-16 BOM 会被识别为文本。
 
-1. 在 GitHub 新建一个仓库。
-2. 把本项目所有文件上传到仓库根目录。
-3. 进入仓库的 **Actions** 页。
-4. 选择 **Build APK** 工作流。
-5. 点 **Run workflow**。
-6. 构建完成后，在本次 workflow run 的 **Artifacts** 区域下载 `AnyFileOpener-debug-apk`。
-7. 里面的 `app-debug.apk` 就是可安装 APK。
+文本解码支持：UTF-8、UTF-8 BOM、UTF-16 LE/BE、GB18030、ISO-8859-1 兜底。
 
-## 技术点
+为避免超大文件占满内存，查看器最多读取前 5 MB。若发生截断，界面会明确提示；此时“复制全文”和“导出 TXT”实际针对当前 5 MB 预览内容。
 
-- 语言：Java
-- 最低 Android 版本：Android 6.0 / API 23
-- 目标 Android 版本：API 36
-- 构建：Android Gradle Plugin 9.0.1 + Gradle 9.1.0 + JDK 17
-- CI：GitHub Actions
+## 导出 TXT
 
-## 文本判断逻辑
+点击“导出 TXT…”后使用 Android Storage Access Framework (`ACTION_CREATE_DOCUMENT`)：
 
-应用会按以下顺序判断：
+- 不依赖微信私有目录权限。
+- 用户可以选择 Downloads、Documents、网盘文件提供器等系统可写位置。
+- 输出统一为 UTF-8 `.txt`。
 
-1. 文件名 / 后缀是否属于常见文本格式，如 `txt`、`log`、`md`、`json`、`xml`、`html`、`csv`、`java`、`kt`、`py`、`sh` 等。
-2. MIME 是否属于文本类，如 `text/*`、`application/json`、`application/xml`、`image/svg+xml` 等。
-3. 对未知文件读取前 8KB 做简单二进制嗅探：包含 NUL 字节或大量控制字符时视为非文本。
+## 非文本文件保存位置
 
-文本读取支持：
-
-- UTF-8
-- UTF-8 BOM
-- UTF-16 LE / BE BOM
-- GB18030
-- ISO-8859-1 兜底
-
-为避免超大文件造成内存问题，文本浏览最多显示前 5MB。
-
-## 非文本保存位置
-
-Android 10 及以上：通过 `MediaStore Downloads` 保存到：
+Android 10 及以上通过 MediaStore 保存到：
 
 ```text
 Downloads/AnyFileOpener/<时间戳>_<原文件名>
 ```
 
-Android 9 及以下：请求写入权限后保存到公共下载目录：
+Android 9 及以下在获得写入权限后保存到公共下载目录。
 
-```text
-/storage/emulated/0/Download/AnyFileOpener/<时间戳>_<原文件名>
-```
+## 构建
+
+- Java 17
+- minSdk 23
+- targetSdk / compileSdk 36
+- Android Gradle Plugin 9.0.1
+- GitHub Actions 中使用 Gradle 9.1.0 构建 debug APK
+
+仓库已包含 `.github/workflows/build-apk.yml`。推送到 GitHub 后可从 Actions 的构建产物中下载 `app-debug.apk`。
